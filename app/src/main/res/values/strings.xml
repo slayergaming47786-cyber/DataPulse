@@ -11,7 +11,7 @@
     <string name="sim_breakdown_title">SIM-Wise Mobile Data</string>
     <string name="sim_note">Android 10–16 restricts historical per-SIM stats for third-party apps. SIM 1 &amp; SIM 2 usage is tracked live from install as you use or switch data SIMs.</string>
     <string name="perm_usage_title">Usage Access Required</string>
-    <string name="perm_usage_desc">Allow Usage Data Access so DataPulse can read your phone's real Mobile &amp; Wi-Fi data usage.</string>
+    <string name="perm_usage_desc">Allow Usage Data Access so DataPulse can read your phone\'s real Mobile &amp; Wi-Fi data usage.</string>
     <string name="perm_usage_btn">Grant Usage Access</string>
     <string name="perm_phone_title">Phone Permission Needed for SIM Names</string>
     <string name="perm_phone_desc">Allow Phone permission to detect SIM 1, SIM 2, carrier names, and the active data SIM.</string>
