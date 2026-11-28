@@ -1,18 +1,56 @@
-# DataPulse — Mobile, Wi-Fi & SIM-Wise Data Usage Monitor (One UI 8.5 / Android 16 Ready)
+# DataPulse
 
-Ek lightweight, 100% offline Android app jo aapke Samsung (One UI 8.5 / Android 16) ya kisi bhi Android 8+ phone par **Total Data**, **Mobile Data**, **Wi-Fi Data**, aur **SIM 1 / SIM 2** usage dikhata hai — **Today**, **Monthly**, aur **Custom Date Range** filters ke saath.
+A lightweight, 100% offline Android app built with Kotlin and Material 3 to monitor **Total Data**, **Mobile Data**, **Wi-Fi Data**, and **SIM 1 / SIM 2** mobile data usage with **Today**, **Monthly**, and **Custom Date Range** filters.
 
-## GitHub se APK kaise banaye (Bina PC / Android Studio ke)
+---
 
-1. Is ZIP file ko extract (unzip) kar lein.
-2. GitHub par ek naya repository banayein (e.g., `DataPulse`).
-3. Extract kiye hue **saare files aur folders** (including `.github/workflows/build-apk.yml`) ko us repository mein upload / push kar dein.
-4. Repository ke **Actions** tab mein jaayein — **"Build Android Debug APK"** workflow automatically start ho jayega (ya aap manually **Run workflow** par click kar sakte hain).
-5. 2–3 minute mein build complete hone par us workflow run par click karein aur neeche **Artifacts** section se **`DataPulse-Debug-APK`** download karke unzip karein.
-6. `app-debug.apk` ko apne Samsung phone mein install karein.
+## Features
 
-## Phone mein First-Time Setup (One UI 8.5)
+- **Combined Total Overview**: View total combined data (`Mobile + Wi-Fi`) with download (`↓`) and upload (`↑`) breakdown and a Mobile vs Wi-Fi share bar.
+- **Mobile & Wi-Fi Cards**: Separate cards showing exact RX/TX usage for Mobile Data and Wi-Fi via Android's `NetworkStatsManager`.
+- **SIM-Wise Tracking (SIM 1 / SIM 2)**: Detects active SIM slots, carrier names, and the active default data SIM, logging mobile usage deltas locally in SQLite (`SimUsageDatabase`).
+- **Background Sync**: Uses `WorkManager` (`SimUsageWorker`, every 15 minutes) plus foreground refresh to keep SIM-wise usage updated.
+- **Flexible Date Filters**: Switch between **Today**, **Monthly**, and **Custom** date ranges (via `MaterialDatePicker`).
+- **Adaptive Light & Dark Theme**: Material 3 DayNight UI (`minSdk 26` / Android 8.0+, `targetSdk 35`).
 
-1. App open karne par **Usage Data Access** permission allow karein (*Settings → Apps → Special access → Usage data access → DataPulse*).
-2. **Phone State** permission allow karein taaki app aapke **SIM 1** aur **SIM 2** ke carrier names (Jio, Airtel, etc.) aur active mobile data SIM ko detect kar sake.
-3. **Note on SIM-Wise Tracking:** Android 10–16 security rules ki wajah se third-party apps purana SIM-wise split history direct read nahi kar sakte. **Total Mobile Data** aur **Wi-Fi Data** aapko turant full history (Today / Monthly / Custom) dikhayenge, aur **SIM 1 vs SIM 2** split app install hone ke baad se automatically background mein (har 15 minute + har app open par) track hota rahega.
+---
+
+## Download & Install (APK)
+
+1. Go to the [**Releases**](https://github.com/slayergaming47786-cyber/DataPulse/releases/latest) page.
+2. Download **`app-debug.apk`** from the latest release assets.
+3. Open the downloaded APK on your Android phone and allow installation from unknown sources if prompted.
+
+---
+
+## First-Time Setup on Phone
+
+1. **Usage Data Access**: On first launch, tap **Grant Usage Access** (or go to *Settings → Apps → Special access → Usage data access → DataPulse*) and enable it so the app can read Mobile & Wi-Fi traffic counters.
+2. **Phone Permission**: Tap **Allow SIM Access** (`READ_PHONE_STATE`) so DataPulse can detect **SIM 1**, **SIM 2**, carrier names, and the active data SIM.
+3. **Note on SIM-Wise Tracking**: Android 10–16 restricts third-party apps from reading historical per-SIM mobile stats directly. **Total Mobile Data** and **Wi-Fi Data** show full historical usage right away, while **SIM 1 vs SIM 2** split is tracked forward from installation (every 15 minutes in the background + on each app refresh).
+
+---
+
+## Build from Source / GitHub Actions
+
+- **CI Workflow**: Every push to `main` / `master` (or manual `workflow_dispatch`) triggers [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) using **JDK 17** and **Gradle 8.11.1** to run `gradle assembleDebug --stacktrace` and upload `DataPulse-Debug-APK`.
+- **Local Build Requirements**:
+  - JDK 17
+  - Gradle 8.11.1
+  - Android SDK (`compileSdk = 35`, `minSdk = 26`, `targetSdk = 35`)
+  ```bash
+  gradle assembleDebug
+  ```
+
+---
+
+## Project Structure
+
+```text
+app/src/main/java/com/datapulse/monitor/
+├── MainActivity.kt          # Material 3 dashboard, date range filters, permission banners
+├── DataUsageRepository.kt   # NetworkStatsManager queries, SIM slot lookup, delta tracking
+├── SimUsageDatabase.kt      # SQLiteOpenHelper storing per-SIM RX/TX deltas
+├── SimUsageWorker.kt        # Periodic 15-minute WorkManager job
+└── ByteFormatter.kt         # Human-readable B / KB / MB / GB formatting
+```
