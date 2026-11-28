@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_screen">#F4F6FA</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="bg_card_subtle">#EEF2F8</color>
+    <color name="text_primary">#111827</color>
+    <color name="text_secondary">#5B6475</color>
+    <color name="accent_primary">#2563EB</color>
+    <color name="accent_mobile">#0EA5E9</color>
+    <color name="accent_wifi">#10B981</color>
+    <color name="accent_sim1">#6366F1</color>
+    <color name="accent_sim2">#F59E0B</color>
+    <color name="warning_bg">#FEF3C7</color>
+    <color name="warning_text">#92400E</color>
+    <color name="ic_launcher_bg">#1D4ED8</color>
+</resources>
