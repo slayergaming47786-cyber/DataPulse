@@ -5,6 +5,9 @@
     <string name="tab_today">Today</string>
     <string name="tab_monthly">Monthly</string>
     <string name="tab_custom">Custom</string>
+    <string name="sim_filter_all">All Data</string>
+    <string name="sim_filter_sim1">SIM 1</string>
+    <string name="sim_filter_sim2">SIM 2</string>
     <string name="total_data_label">Total Data Used</string>
     <string name="mobile_data_label">Mobile Data</string>
     <string name="wifi_data_label">Wi-Fi Data</string>
@@ -18,4 +21,28 @@
     <string name="perm_phone_btn">Allow SIM Access</string>
     <string name="pick_date_range">Select Custom Range</string>
     <string name="refresh">Refresh</string>
+
+    <string name="cutoff_card_title">Auto Data Cut-Off</string>
+    <string name="cutoff_card_desc">Automatically block data at your chosen time using a local VPN firewall until you manually tap Resume.</string>
+    <string name="cutoff_status_off">Inactive</string>
+    <string name="cutoff_status_scheduled">Armed</string>
+    <string name="cutoff_status_blocked">Data Blocked</string>
+    <string name="cutoff_time_label">Cut-Off Time</string>
+    <string name="cutoff_change_time">Change</string>
+    <string name="cutoff_mode_mobile">Mobile Data Only</string>
+    <string name="cutoff_mode_all">All Internet (Mobile + Wi-Fi)</string>
+    <string name="cutoff_repeat_daily">Repeat daily at this time</string>
+    <string name="cutoff_arm_btn">Schedule Cut-Off</string>
+    <string name="cutoff_cancel_btn">Cancel Schedule</string>
+    <string name="cutoff_now_btn">Cut Off Now</string>
+    <string name="cutoff_resume_btn">Resume Data</string>
+    <string name="cutoff_exact_alarm_hint">Allow Alarms &amp; Reminders so cut-off triggers exactly on time.</string>
+    <string name="cutoff_exact_alarm_btn">Allow Exact Alarm</string>
+    <string name="cutoff_vpn_required">Allow the local VPN prompt so DataPulse can block data at the scheduled time.</string>
+    <string name="cutoff_notif_channel_name">Data Cut-Off Firewall</string>
+    <string name="cutoff_notif_channel_desc">Persistent control notification while DataPulse is blocking internet traffic.</string>
+    <string name="cutoff_notif_title_mobile">Mobile Data Cut-Off Active</string>
+    <string name="cutoff_notif_title_all">All Internet Cut-Off Active</string>
+    <string name="cutoff_notif_body_blocked">Data is blocked until you manually tap Resume Data.</string>
+    <string name="cutoff_notif_body_wifi_bypass">Wi-Fi is connected and working. Mobile data stays blocked until you tap Resume Data.</string>
 </resources>

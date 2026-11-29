@@ -12,5 +12,10 @@
     <color name="accent_sim2">#F59E0B</color>
     <color name="warning_bg">#FEF3C7</color>
     <color name="warning_text">#92400E</color>
+    <color name="danger_bg">#FEE2E2</color>
+    <color name="danger_text">#991B1B</color>
+    <color name="danger_accent">#DC2626</color>
+    <color name="success_bg">#DCFCE7</color>
+    <color name="success_text">#166534</color>
     <color name="ic_launcher_bg">#1D4ED8</color>
 </resources>

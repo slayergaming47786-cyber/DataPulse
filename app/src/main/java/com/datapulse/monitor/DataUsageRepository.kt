@@ -120,33 +120,34 @@ class DataUsageRepository(private val context: Context) {
      * Safe to call repeatedly from UI refresh and periodic WorkManager worker.
      */
     @Suppress("DEPRECATION")
-    @Synchronized
     fun recordActiveSimDelta() {
-        if (!hasUsageStatsPermission()) return
-        val now = System.currentTimeMillis()
-        val lastCheck = prefs.getLong("last_sim_checkpoint_ms", 0L)
-        if (lastCheck == 0L || now <= lastCheck) {
-            prefs.edit().putLong("last_sim_checkpoint_ms", now).apply()
-            return
-        }
+        synchronized(syncLock) {
+            if (!hasUsageStatsPermission()) return
+            val now = System.currentTimeMillis()
+            val lastCheck = prefs.getLong("last_sim_checkpoint_ms", 0L)
+            if (lastCheck == 0L || now <= lastCheck) {
+                prefs.edit().putLong("last_sim_checkpoint_ms", now).apply()
+                return
+            }
 
-        val delta = queryNetworkUsage(ConnectivityManager.TYPE_MOBILE, lastCheck, now)
-        if (delta.totalBytes > 0L) {
-            val slots = getSimSlots()
-            val activeSim = slots.firstOrNull { it.isDefaultData } ?: slots.firstOrNull()
-            val slotIndex = activeSim?.slotIndex ?: 0
-            val subId = activeSim?.subId ?: -1
-            val carrier = activeSim?.carrierName ?: "SIM ${slotIndex + 1}"
-            db.insertDelta(
-                timestampMs = now,
-                slotIndex = slotIndex,
-                subId = subId,
-                carrierName = carrier,
-                rxBytes = delta.rxBytes,
-                txBytes = delta.txBytes
-            )
+            val delta = queryNetworkUsage(ConnectivityManager.TYPE_MOBILE, lastCheck, now)
+            if (delta.totalBytes > 0L) {
+                val slots = getSimSlots()
+                val activeSim = slots.firstOrNull { it.isDefaultData } ?: slots.firstOrNull()
+                val slotIndex = activeSim?.slotIndex ?: 0
+                val subId = activeSim?.subId ?: -1
+                val carrier = activeSim?.carrierName ?: "SIM ${slotIndex + 1}"
+                db.insertDelta(
+                    timestampMs = now,
+                    slotIndex = slotIndex,
+                    subId = subId,
+                    carrierName = carrier,
+                    rxBytes = delta.rxBytes,
+                    txBytes = delta.txBytes
+                )
+            }
+            prefs.edit().putLong("last_sim_checkpoint_ms", now).apply()
         }
-        prefs.edit().putLong("last_sim_checkpoint_ms", now).apply()
     }
 
     @Suppress("DEPRECATION")
@@ -171,5 +172,9 @@ class DataUsageRepository(private val context: Context) {
             simUsageBySlot = simUsage,
             activeDataSimLabel = activeLabel
         )
+    }
+
+    companion object {
+        private val syncLock = Any()
     }
 }
