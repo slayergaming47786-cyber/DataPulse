@@ -1,6 +1,7 @@
 package com.datapulse.monitor
 
 import android.content.Context
+import java.util.Calendar
 
 enum class CutoffBlockMode {
     MOBILE_ONLY,
@@ -9,6 +10,9 @@ enum class CutoffBlockMode {
 
 data class CutoffConfig(
     val scheduleEnabled: Boolean,
+    val year: Int,
+    val month: Int,
+    val dayOfMonth: Int,
     val hour: Int,
     val minute: Int,
     val blockMode: CutoffBlockMode,
@@ -23,11 +27,15 @@ class CutoffPreferences(context: Context) {
         .getSharedPreferences("datapulse_cutoff_prefs", Context.MODE_PRIVATE)
 
     fun load(): CutoffConfig {
-        val modeName = prefs.getString(KEY_BLOCK_MODE, CutoffBlockMode.MOBILE_ONLY.name)
+        val nowCal = Calendar.getInstance()
+        val modeName = prefs.getString(KEY_BLOCK_MODE, CutoffBlockMode.ALL_INTERNET.name)
         val mode = runCatching { CutoffBlockMode.valueOf(modeName ?: "") }
-            .getOrDefault(CutoffBlockMode.MOBILE_ONLY)
+            .getOrDefault(CutoffBlockMode.ALL_INTERNET)
         return CutoffConfig(
             scheduleEnabled = prefs.getBoolean(KEY_SCHEDULE_ENABLED, false),
+            year = prefs.getInt(KEY_YEAR, nowCal.get(Calendar.YEAR)),
+            month = prefs.getInt(KEY_MONTH, nowCal.get(Calendar.MONTH)),
+            dayOfMonth = prefs.getInt(KEY_DAY, nowCal.get(Calendar.DAY_OF_MONTH)),
             hour = prefs.getInt(KEY_HOUR, 23),
             minute = prefs.getInt(KEY_MINUTE, 45),
             blockMode = mode,
@@ -39,6 +47,9 @@ class CutoffPreferences(context: Context) {
 
     fun saveSchedule(
         enabled: Boolean,
+        year: Int,
+        month: Int,
+        dayOfMonth: Int,
         hour: Int,
         minute: Int,
         blockMode: CutoffBlockMode,
@@ -47,11 +58,29 @@ class CutoffPreferences(context: Context) {
     ) {
         prefs.edit()
             .putBoolean(KEY_SCHEDULE_ENABLED, enabled)
+            .putInt(KEY_YEAR, year)
+            .putInt(KEY_MONTH, month)
+            .putInt(KEY_DAY, dayOfMonth)
             .putInt(KEY_HOUR, hour)
             .putInt(KEY_MINUTE, minute)
             .putString(KEY_BLOCK_MODE, blockMode.name)
             .putBoolean(KEY_REPEAT_DAILY, repeatDaily)
             .putLong(KEY_NEXT_TRIGGER_MS, nextTriggerMs)
+            .apply()
+    }
+
+    fun setDate(year: Int, month: Int, dayOfMonth: Int) {
+        prefs.edit()
+            .putInt(KEY_YEAR, year)
+            .putInt(KEY_MONTH, month)
+            .putInt(KEY_DAY, dayOfMonth)
+            .apply()
+    }
+
+    fun setTime(hour: Int, minute: Int) {
+        prefs.edit()
+            .putInt(KEY_HOUR, hour)
+            .putInt(KEY_MINUTE, minute)
             .apply()
     }
 
@@ -61,13 +90,6 @@ class CutoffPreferences(context: Context) {
 
     fun setRepeatDaily(repeatDaily: Boolean) {
         prefs.edit().putBoolean(KEY_REPEAT_DAILY, repeatDaily).apply()
-    }
-
-    fun setTime(hour: Int, minute: Int) {
-        prefs.edit()
-            .putInt(KEY_HOUR, hour)
-            .putInt(KEY_MINUTE, minute)
-            .apply()
     }
 
     fun setCutoffActive(active: Boolean) {
@@ -83,6 +105,9 @@ class CutoffPreferences(context: Context) {
 
     companion object {
         private const val KEY_SCHEDULE_ENABLED = "schedule_enabled"
+        private const val KEY_YEAR = "cutoff_year"
+        private const val KEY_MONTH = "cutoff_month"
+        private const val KEY_DAY = "cutoff_day"
         private const val KEY_HOUR = "cutoff_hour"
         private const val KEY_MINUTE = "cutoff_minute"
         private const val KEY_BLOCK_MODE = "block_mode"

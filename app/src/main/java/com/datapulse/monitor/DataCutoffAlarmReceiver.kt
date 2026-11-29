@@ -9,35 +9,46 @@ import androidx.core.content.ContextCompat
 class DataCutoffAlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != ACTION_TRIGGER_CUTOFF) return
+        val action = intent?.action ?: return
         val appContext = context.applicationContext
         val prefs = CutoffPreferences(appContext)
         val config = prefs.load()
 
-        if (config.repeatDaily) {
-            CutoffScheduler.scheduleAt(
-                appContext,
-                config.hour,
-                config.minute,
-                config.blockMode,
-                repeatDaily = true,
-                minDelayMs = 60_000L
-            )
-        } else {
-            prefs.setScheduleEnabled(false, 0L)
-        }
+        when (action) {
+            ACTION_TRIGGER_CUTOFF -> {
+                if (config.repeatDaily) {
+                    val nextMs = CutoffScheduler.computeNextDailyTriggerMs(config.hour, config.minute)
+                    CutoffScheduler.scheduleAtExactDateTime(
+                        appContext,
+                        nextMs,
+                        config.blockMode,
+                        repeatDaily = true
+                    )
+                } else {
+                    prefs.setScheduleEnabled(false, 0L)
+                }
 
-        // Only start VPN if the user already granted VPN consent when arming the schedule.
-        if (VpnService.prepare(appContext) != null) return
+                if (VpnService.prepare(appContext) != null) return
 
-        prefs.setCutoffActive(true)
-        val serviceIntent = Intent(appContext, DataCutoffVpnService::class.java).apply {
-            action = DataCutoffVpnService.ACTION_START_CUTOFF
+                prefs.setCutoffActive(true)
+                val serviceIntent = Intent(appContext, DataCutoffVpnService::class.java).apply {
+                    this.action = DataCutoffVpnService.ACTION_START_CUTOFF
+                }
+                ContextCompat.startForegroundService(appContext, serviceIntent)
+            }
+            ACTION_RESTART_VPN -> {
+                if (!config.cutoffActive) return
+                if (VpnService.prepare(appContext) != null) return
+                val serviceIntent = Intent(appContext, DataCutoffVpnService::class.java).apply {
+                    this.action = DataCutoffVpnService.ACTION_START_CUTOFF
+                }
+                ContextCompat.startForegroundService(appContext, serviceIntent)
+            }
         }
-        ContextCompat.startForegroundService(appContext, serviceIntent)
     }
 
     companion object {
         const val ACTION_TRIGGER_CUTOFF = "com.datapulse.monitor.ACTION_TRIGGER_CUTOFF"
+        const val ACTION_RESTART_VPN = "com.datapulse.monitor.ACTION_RESTART_VPN"
     }
 }

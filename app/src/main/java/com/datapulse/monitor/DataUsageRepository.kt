@@ -1,6 +1,7 @@
 package com.datapulse.monitor
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.AppOpsManager
 import android.app.usage.NetworkStatsManager
 import android.content.Context
@@ -10,6 +11,7 @@ import android.net.TrafficStats
 import android.os.Build
 import android.os.Process
 import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 
 data class TrafficCounters(
@@ -31,7 +33,8 @@ data class DataUsageSnapshot(
     val wifi: TrafficCounters,
     val simSlots: List<SimSlotInfo>,
     val simUsageBySlot: Map<Int, SimUsageSummary>,
-    val activeDataSimLabel: String
+    val activeDataSimLabel: String,
+    val isOsPerSimAvailable: Boolean
 ) {
     val totalRxBytes: Long get() = mobile.rxBytes + wifi.rxBytes
     val totalTxBytes: Long get() = mobile.txBytes + wifi.txBytes
@@ -71,17 +74,24 @@ class DataUsageRepository(context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    fun queryNetworkUsage(networkType: Int, startMs: Long, endMs: Long): TrafficCounters {
+    fun queryNetworkUsage(
+        networkType: Int,
+        startMs: Long,
+        endMs: Long,
+        subscriberIdOverride: String? = null
+    ): TrafficCounters {
         if (!hasUsageStatsPermission()) return TrafficCounters(0L, 0L)
         val nsm = appContext.getSystemService(Context.NETWORK_STATS_SERVICE) as NetworkStatsManager
         return try {
-            val subscriberId: String? = if (networkType == ConnectivityManager.TYPE_WIFI) "" else null
+            val subscriberId: String? = subscriberIdOverride
+                ?: if (networkType == ConnectivityManager.TYPE_WIFI) "" else null
             val bucket = nsm.querySummaryForDevice(networkType, subscriberId, startMs, endMs)
             TrafficCounters(
                 rxBytes = bucket?.rxBytes ?: 0L,
                 txBytes = bucket?.txBytes ?: 0L
             )
         } catch (_: Exception) {
+            if (subscriberIdOverride != null) return TrafficCounters(0L, 0L)
             try {
                 val bucket = nsm.querySummaryForDevice(networkType, null, startMs, endMs)
                 TrafficCounters(
@@ -92,6 +102,44 @@ class DataUsageRepository(context: Context) {
                 TrafficCounters(0L, 0L)
             }
         }
+    }
+
+    @SuppressLint("MissingPermission", "HardwareIds")
+    @Suppress("DEPRECATION")
+    private fun tryQueryPerSimFromOs(
+        slots: List<SimSlotInfo>,
+        startMs: Long,
+        endMs: Long
+    ): Map<Int, SimUsageSummary>? {
+        if (!hasUsageStatsPermission() || !hasPhoneStatePermission() || slots.isEmpty()) return null
+        val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            ?: return null
+
+        val result = mutableMapOf<Int, SimUsageSummary>()
+        for (slot in slots) {
+            val subIdStr = try {
+                tm.createForSubscriptionId(slot.subId).subscriberId
+            } catch (_: SecurityException) {
+                return null
+            } catch (_: Exception) {
+                return null
+            }
+            if (subIdStr.isNullOrBlank()) return null
+
+            val counters = queryNetworkUsage(
+                ConnectivityManager.TYPE_MOBILE,
+                startMs,
+                endMs,
+                subscriberIdOverride = subIdStr
+            )
+            result[slot.slotIndex] = SimUsageSummary(
+                slotIndex = slot.slotIndex,
+                carrierName = slot.carrierName,
+                rxBytes = counters.rxBytes,
+                txBytes = counters.txBytes
+            )
+        }
+        return result
     }
 
     fun getSimSlots(): List<SimSlotInfo> {
@@ -129,8 +177,7 @@ class DataUsageRepository(context: Context) {
 
     /**
      * Records mobile data delta using monotonic kernel TrafficStats counters since the last
-     * checkpoint and attributes it to the active data SIM. Avoids NetworkStatsManager bucket
-     * overlap double-counting across frequent refreshes.
+     * checkpoint and attributes it to the active data SIM.
      */
     fun recordActiveSimDelta() {
         synchronized(syncLock) {
@@ -157,7 +204,6 @@ class DataUsageRepository(context: Context) {
             val prevRx = prefs.getLong(KEY_LAST_MOBILE_RX, currentRx)
             val prevTx = prefs.getLong(KEY_LAST_MOBILE_TX, currentTx)
 
-            // If device rebooted, kernel counters reset below previous values.
             val deltaRx = if (currentRx >= prevRx) currentRx - prevRx else currentRx
             val deltaTx = if (currentTx >= prevTx) currentTx - prevTx else currentTx
 
@@ -191,7 +237,31 @@ class DataUsageRepository(context: Context) {
         val mobile = queryNetworkUsage(ConnectivityManager.TYPE_MOBILE, startMs, endMs)
         val wifi = queryNetworkUsage(ConnectivityManager.TYPE_WIFI, startMs, endMs)
         val slots = getSimSlots()
-        val simUsage = db.queryByRange(startMs, endMs)
+
+        val osPerSim = tryQueryPerSimFromOs(slots, startMs, endMs)
+        val simUsage: Map<Int, SimUsageSummary>
+        val osAvailable: Boolean
+
+        if (osPerSim != null) {
+            simUsage = osPerSim
+            osAvailable = true
+        } else if (slots.size == 1 && mobile.totalBytes > 0L) {
+            // Single-SIM device: 100% of historical mobile data belongs to this SIM.
+            val onlySlot = slots.first()
+            simUsage = mapOf(
+                onlySlot.slotIndex to SimUsageSummary(
+                    slotIndex = onlySlot.slotIndex,
+                    carrierName = onlySlot.carrierName,
+                    rxBytes = mobile.rxBytes,
+                    txBytes = mobile.txBytes
+                )
+            )
+            osAvailable = true
+        } else {
+            simUsage = db.queryByRange(startMs, endMs)
+            osAvailable = false
+        }
+
         val activeSim = slots.firstOrNull { it.isDefaultData }
         val activeLabel = if (activeSim != null) {
             "SIM ${activeSim.slotIndex + 1} (${activeSim.carrierName})"
@@ -205,7 +275,8 @@ class DataUsageRepository(context: Context) {
             wifi = wifi,
             simSlots = slots,
             simUsageBySlot = simUsage,
-            activeDataSimLabel = activeLabel
+            activeDataSimLabel = activeLabel,
+            isOsPerSimAvailable = osAvailable
         )
     }
 

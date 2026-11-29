@@ -27,7 +27,7 @@ class DataCutoffVpnService : VpnService() {
     @Volatile
     private var isRunning = false
     @Volatile
-    private var blockMode: CutoffBlockMode = CutoffBlockMode.MOBILE_ONLY
+    private var blockMode: CutoffBlockMode = CutoffBlockMode.ALL_INTERNET
 
     private val activeWifiNetworks: MutableSet<Network> =
         Collections.synchronizedSet(mutableSetOf())
@@ -41,6 +41,10 @@ class DataCutoffVpnService : VpnService() {
             }
             else -> {
                 val config = CutoffPreferences(this).load()
+                if (intent == null && !config.cutoffActive) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 blockMode = config.blockMode
                 CutoffPreferences(this).setCutoffActive(true)
                 isRunning = true
@@ -53,6 +57,14 @@ class DataCutoffVpnService : VpnService() {
                 return START_STICKY
             }
         }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep the 0 KB cut-off firewall running even if the user swipes the app from Recents.
+        if (CutoffPreferences(this).load().cutoffActive) {
+            CutoffScheduler.scheduleImmediateRestart(this, 500L)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onRevoke() {
@@ -154,16 +166,21 @@ class DataCutoffVpnService : VpnService() {
                 .addDnsServer("10.254.254.2")
                 .addAddress("fd00:dead:beef::1", 128)
                 .addRoute("::", 0)
+                .addDnsServer("fd00:dead:beef::2")
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                builder.setMetered(false)
+            }
 
             val pfd = builder.establish()
             if (pfd == null) {
-                // VPN consent was revoked or superseded; never show "Data Blocked" falsely.
                 resumeAndStop()
                 return
             }
+            // Sever all underlying physical networks so existing/background sockets cannot leak 1 byte.
+            runCatching { setUnderlyingNetworks(emptyArray()) }
             tunInterface = pfd
 
-            // Drain outbound packets so the TUN queue never backs up while blocking traffic.
             val thread = Thread {
                 val buffer = ByteArray(32767)
                 runCatching {

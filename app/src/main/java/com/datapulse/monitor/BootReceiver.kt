@@ -11,23 +11,47 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
         val appContext = context.applicationContext
+        val now = System.currentTimeMillis()
         val config = CutoffPreferences(appContext).load()
 
         if (config.scheduleEnabled) {
-            CutoffScheduler.scheduleAt(
-                appContext,
-                config.hour,
-                config.minute,
-                config.blockMode,
-                config.repeatDaily
-            )
+            val targetMs = if (config.nextTriggerMs > now) {
+                config.nextTriggerMs
+            } else if (config.repeatDaily) {
+                CutoffScheduler.computeNextDailyTriggerMs(config.hour, config.minute, now)
+            } else {
+                0L
+            }
+
+            if (targetMs > now) {
+                CutoffScheduler.scheduleAtExactDateTime(
+                    appContext,
+                    targetMs,
+                    config.blockMode,
+                    config.repeatDaily
+                )
+            } else {
+                CutoffPreferences(appContext).setScheduleEnabled(false, 0L)
+                if (VpnService.prepare(appContext) == null) {
+                    CutoffPreferences(appContext).setCutoffActive(true)
+                }
+            }
         }
 
-        if (config.cutoffActive && VpnService.prepare(appContext) == null) {
+        if (CutoffPreferences(appContext).load().cutoffActive &&
+            VpnService.prepare(appContext) == null
+        ) {
             val serviceIntent = Intent(appContext, DataCutoffVpnService::class.java).apply {
                 action = DataCutoffVpnService.ACTION_START_CUTOFF
             }
             ContextCompat.startForegroundService(appContext, serviceIntent)
+        }
+
+        val screenOnConfig = ScreenOnPreferences(appContext).load()
+        if (screenOnConfig.active && screenOnConfig.untilMs > now) {
+            KeepScreenOnService.startUntil(appContext, screenOnConfig.untilMs)
+        } else if (screenOnConfig.active) {
+            ScreenOnPreferences(appContext).setActive(false, 0L)
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.datapulse.monitor
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,19 +12,25 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
-import android.text.format.DateFormat
 import android.view.View
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.datapulse.monitor.databinding.ActivityMainBinding
+import com.google.android.material.datepicker.CalendarConstraints
+import com.google.android.material.datepicker.DateValidatorPointForward
 import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.timepicker.MaterialTimePicker
 import com.google.android.material.timepicker.TimeFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -41,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var repo: DataUsageRepository
     private lateinit var cutoffPrefs: CutoffPreferences
+    private lateinit var screenOnPrefs: ScreenOnPreferences
 
     private var currentMode: RangeMode = RangeMode.TODAY
     private var currentSimFilter: SimFilter = SimFilter.ALL
@@ -52,11 +60,21 @@ class MainActivity : AppCompatActivity() {
     private var isRestoringToggle = false
 
     private val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+    private val amPmTimeFormat = SimpleDateFormat("hh:mm a", Locale.US)
 
-    private val cutoffStateReceiver = object : BroadcastReceiver() {
+    private val stateAndSimReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == DataCutoffVpnService.ACTION_CUTOFF_STATE_CHANGED) {
-                renderCutoffState()
+            when (intent?.action) {
+                DataCutoffVpnService.ACTION_CUTOFF_STATE_CHANGED -> renderCutoffState()
+                KeepScreenOnService.ACTION_SCREEN_ON_STATE_CHANGED -> renderScreenOnState()
+            }
+        }
+    }
+
+    private val simSwitchReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_DEFAULT_DATA_SUB_CHANGED) {
+                refreshStats()
             }
         }
     }
@@ -96,6 +114,7 @@ class MainActivity : AppCompatActivity() {
 
         repo = DataUsageRepository(this)
         cutoffPrefs = CutoffPreferences(this)
+        screenOnPrefs = ScreenOnPreferences(this)
         SimUsageWorker.schedule(this)
 
         val (startToday, endNow) = todayRange()
@@ -117,7 +136,8 @@ class MainActivity : AppCompatActivity() {
         syncFilterTogglesFromState()
         updatePermissionBanners()
         renderCutoffState()
-        refreshStats()
+        renderScreenOnState()
+        startLiveForegroundRefreshLoop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -130,16 +150,27 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        val appFilter = IntentFilter().apply {
+            addAction(DataCutoffVpnService.ACTION_CUTOFF_STATE_CHANGED)
+            addAction(KeepScreenOnService.ACTION_SCREEN_ON_STATE_CHANGED)
+        }
         ContextCompat.registerReceiver(
             this,
-            cutoffStateReceiver,
-            IntentFilter(DataCutoffVpnService.ACTION_CUTOFF_STATE_CHANGED),
+            stateAndSimReceiver,
+            appFilter,
             ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        ContextCompat.registerReceiver(
+            this,
+            simSwitchReceiver,
+            IntentFilter(ACTION_DEFAULT_DATA_SUB_CHANGED),
+            ContextCompat.RECEIVER_EXPORTED
         )
     }
 
     override fun onStop() {
-        runCatching { unregisterReceiver(cutoffStateReceiver) }
+        runCatching { unregisterReceiver(stateAndSimReceiver) }
+        runCatching { unregisterReceiver(simSwitchReceiver) }
         super.onStop()
     }
 
@@ -150,9 +181,24 @@ class MainActivity : AppCompatActivity() {
         }
         updatePermissionBanners()
         renderCutoffState()
+        renderScreenOnState()
         refreshStats()
     }
 
+    private fun startLiveForegroundRefreshLoop() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(5_000L)
+                    refreshStats()
+                    renderCutoffState()
+                    renderScreenOnState()
+                }
+            }
+        }
+    }
+
+    @SuppressLint("BatteryLife")
     private fun setupListeners() {
         binding.btnGrantUsage.setOnClickListener {
             startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -208,24 +254,83 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.btnDisableBatteryOpt.setOnClickListener {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            runCatching { startActivity(intent) }.onFailure {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
+
+        binding.btnPickCutoffDate.setOnClickListener {
+            val config = cutoffPrefs.load()
+            openSingleDatePicker(
+                tag = "cutoff_date_picker",
+                title = getString(R.string.cutoff_pick_date),
+                initialYear = config.year,
+                initialMonth = config.month,
+                initialDay = config.dayOfMonth
+            ) { y, m, d ->
+                cutoffPrefs.setDate(y, m, d)
+                val updated = cutoffPrefs.load()
+                if (updated.scheduleEnabled) {
+                    val triggerMs = CutoffScheduler.computeTriggerMs(
+                        y, m, d, updated.hour, updated.minute
+                    )
+                    if (triggerMs > System.currentTimeMillis()) {
+                        CutoffScheduler.scheduleAtExactDateTime(
+                            this, triggerMs, updated.blockMode, updated.repeatDaily
+                        )
+                    } else {
+                        CutoffScheduler.cancelSchedule(this)
+                        Toast.makeText(this, R.string.cutoff_past_time_error, Toast.LENGTH_LONG).show()
+                    }
+                }
+                renderCutoffState()
+            }
+        }
+
         binding.btnPickCutoffTime.setOnClickListener {
-            openCutoffTimePicker()
+            val config = cutoffPrefs.load()
+            openAmPmTimePicker(
+                tag = "cutoff_time_picker",
+                title = getString(R.string.cutoff_pick_time),
+                initialHour = config.hour,
+                initialMinute = config.minute
+            ) { hour, minute ->
+                cutoffPrefs.setTime(hour, minute)
+                val updated = cutoffPrefs.load()
+                if (updated.scheduleEnabled) {
+                    val triggerMs = CutoffScheduler.computeTriggerMs(
+                        updated.year, updated.month, updated.dayOfMonth, hour, minute
+                    )
+                    if (triggerMs > System.currentTimeMillis()) {
+                        CutoffScheduler.scheduleAtExactDateTime(
+                            this, triggerMs, updated.blockMode, updated.repeatDaily
+                        )
+                    } else {
+                        CutoffScheduler.cancelSchedule(this)
+                        Toast.makeText(this, R.string.cutoff_past_time_error, Toast.LENGTH_LONG).show()
+                    }
+                }
+                renderCutoffState()
+            }
         }
 
         binding.toggleCutoffMode.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked || isUpdatingCutoffUi) return@addOnButtonCheckedListener
-            val selectedMode = if (checkedId == R.id.btnModeAllInternet) {
-                CutoffBlockMode.ALL_INTERNET
-            } else {
+            val selectedMode = if (checkedId == R.id.btnModeMobileOnly) {
                 CutoffBlockMode.MOBILE_ONLY
+            } else {
+                CutoffBlockMode.ALL_INTERNET
             }
             cutoffPrefs.setBlockMode(selectedMode)
             val config = cutoffPrefs.load()
-            if (config.scheduleEnabled) {
-                CutoffScheduler.scheduleAt(
+            if (config.scheduleEnabled && config.nextTriggerMs > System.currentTimeMillis()) {
+                CutoffScheduler.scheduleAtExactDateTime(
                     this,
-                    config.hour,
-                    config.minute,
+                    config.nextTriggerMs,
                     selectedMode,
                     config.repeatDaily
                 )
@@ -240,11 +345,10 @@ class MainActivity : AppCompatActivity() {
             if (isUpdatingCutoffUi) return@setOnCheckedChangeListener
             cutoffPrefs.setRepeatDaily(isChecked)
             val config = cutoffPrefs.load()
-            if (config.scheduleEnabled) {
-                CutoffScheduler.scheduleAt(
+            if (config.scheduleEnabled && config.nextTriggerMs > System.currentTimeMillis()) {
+                CutoffScheduler.scheduleAtExactDateTime(
                     this,
-                    config.hour,
-                    config.minute,
+                    config.nextTriggerMs,
                     config.blockMode,
                     isChecked
                 )
@@ -258,6 +362,13 @@ class MainActivity : AppCompatActivity() {
                 CutoffScheduler.cancelSchedule(this)
                 renderCutoffState()
             } else {
+                val triggerMs = CutoffScheduler.computeTriggerMs(
+                    config.year, config.month, config.dayOfMonth, config.hour, config.minute
+                )
+                if (triggerMs <= System.currentTimeMillis()) {
+                    Toast.makeText(this, R.string.cutoff_past_time_error, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
                 requestNotificationsIfNeeded()
                 val prepareIntent = VpnService.prepare(this)
                 if (prepareIntent != null) {
@@ -285,6 +396,77 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        // Schedule Screen On listeners
+        binding.btnPickScreenOnDate.setOnClickListener {
+            val config = screenOnPrefs.load()
+            openSingleDatePicker(
+                tag = "screen_on_date_picker",
+                title = getString(R.string.cutoff_pick_date),
+                initialYear = config.year,
+                initialMonth = config.month,
+                initialDay = config.dayOfMonth
+            ) { y, m, d ->
+                screenOnPrefs.setDate(y, m, d)
+                val updated = screenOnPrefs.load()
+                if (updated.active) {
+                    val untilMs = CutoffScheduler.computeTriggerMs(
+                        y, m, d, updated.hour, updated.minute
+                    )
+                    if (untilMs > System.currentTimeMillis()) {
+                        KeepScreenOnService.startUntil(this, untilMs)
+                    } else {
+                        KeepScreenOnService.stopNow(this)
+                        Toast.makeText(this, R.string.cutoff_past_time_error, Toast.LENGTH_LONG).show()
+                    }
+                }
+                renderScreenOnState()
+            }
+        }
+
+        binding.btnPickScreenOnTime.setOnClickListener {
+            val config = screenOnPrefs.load()
+            openAmPmTimePicker(
+                tag = "screen_on_time_picker",
+                title = getString(R.string.cutoff_pick_time),
+                initialHour = config.hour,
+                initialMinute = config.minute
+            ) { hour, minute ->
+                screenOnPrefs.setTime(hour, minute)
+                val updated = screenOnPrefs.load()
+                if (updated.active) {
+                    val untilMs = CutoffScheduler.computeTriggerMs(
+                        updated.year, updated.month, updated.dayOfMonth, hour, minute
+                    )
+                    if (untilMs > System.currentTimeMillis()) {
+                        KeepScreenOnService.startUntil(this, untilMs)
+                    } else {
+                        KeepScreenOnService.stopNow(this)
+                        Toast.makeText(this, R.string.cutoff_past_time_error, Toast.LENGTH_LONG).show()
+                    }
+                }
+                renderScreenOnState()
+            }
+        }
+
+        binding.btnToggleScreenOn.setOnClickListener {
+            val config = screenOnPrefs.load()
+            if (config.active) {
+                KeepScreenOnService.stopNow(this)
+                renderScreenOnState()
+            } else {
+                val untilMs = CutoffScheduler.computeTriggerMs(
+                    config.year, config.month, config.dayOfMonth, config.hour, config.minute
+                )
+                if (untilMs <= System.currentTimeMillis()) {
+                    Toast.makeText(this, R.string.cutoff_past_time_error, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                requestNotificationsIfNeeded()
+                KeepScreenOnService.startUntil(this, untilMs)
+                renderScreenOnState()
+            }
+        }
     }
 
     private fun requestNotificationsIfNeeded() {
@@ -301,10 +483,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun armCutoffSchedule() {
         val config = cutoffPrefs.load()
-        CutoffScheduler.scheduleAt(
+        val triggerMs = CutoffScheduler.computeTriggerMs(
+            config.year, config.month, config.dayOfMonth, config.hour, config.minute
+        )
+        if (triggerMs <= System.currentTimeMillis()) {
+            Toast.makeText(this, R.string.cutoff_past_time_error, Toast.LENGTH_LONG).show()
+            return
+        }
+        CutoffScheduler.scheduleAtExactDateTime(
             this,
-            config.hour,
-            config.minute,
+            triggerMs,
             config.blockMode,
             config.repeatDaily
         )
@@ -316,37 +504,78 @@ class MainActivity : AppCompatActivity() {
         renderCutoffState()
     }
 
-    private fun openCutoffTimePicker() {
-        if (supportFragmentManager.findFragmentByTag("cutoff_time_picker") != null) return
-        val config = cutoffPrefs.load()
-        val timeFormat = if (DateFormat.is24HourFormat(this)) {
-            TimeFormat.CLOCK_24H
-        } else {
-            TimeFormat.CLOCK_12H
+    private fun openSingleDatePicker(
+        tag: String,
+        title: String,
+        initialYear: Int,
+        initialMonth: Int,
+        initialDay: Int,
+        onPicked: (year: Int, month: Int, dayOfMonth: Int) -> Unit
+    ) {
+        if (supportFragmentManager.findFragmentByTag(tag) != null) return
+        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(initialYear, initialMonth, initialDay, 0, 0, 0)
         }
+        val constraints = CalendarConstraints.Builder()
+            .setValidator(DateValidatorPointForward.now())
+            .build()
+        val picker = MaterialDatePicker.Builder.datePicker()
+            .setTitleText(title)
+            .setSelection(utcCal.timeInMillis)
+            .setCalendarConstraints(constraints)
+            .build()
+
+        picker.addOnPositiveButtonClickListener { utcMs ->
+            val pickedUtc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                timeInMillis = utcMs
+            }
+            onPicked(
+                pickedUtc.get(Calendar.YEAR),
+                pickedUtc.get(Calendar.MONTH),
+                pickedUtc.get(Calendar.DAY_OF_MONTH)
+            )
+        }
+        picker.show(supportFragmentManager, tag)
+    }
+
+    private fun openAmPmTimePicker(
+        tag: String,
+        title: String,
+        initialHour: Int,
+        initialMinute: Int,
+        onPicked: (hour: Int, minute: Int) -> Unit
+    ) {
+        if (supportFragmentManager.findFragmentByTag(tag) != null) return
         val picker = MaterialTimePicker.Builder()
-            .setTimeFormat(timeFormat)
-            .setHour(config.hour)
-            .setMinute(config.minute)
-            .setTitleText(getString(R.string.cutoff_time_label))
+            .setTimeFormat(TimeFormat.CLOCK_12H)
+            .setHour(initialHour)
+            .setMinute(initialMinute)
+            .setTitleText(title)
             .build()
 
         picker.addOnPositiveButtonClickListener {
-            cutoffPrefs.setTime(picker.hour, picker.minute)
-            val updated = cutoffPrefs.load()
-            if (updated.scheduleEnabled) {
-                CutoffScheduler.scheduleAt(
-                    this,
-                    picker.hour,
-                    picker.minute,
-                    updated.blockMode,
-                    updated.repeatDaily
-                )
-            }
-            renderCutoffState()
+            onPicked(picker.hour, picker.minute)
         }
+        picker.show(supportFragmentManager, tag)
+    }
 
-        picker.show(supportFragmentManager, "cutoff_time_picker")
+    private fun formatDateAndTime(
+        year: Int,
+        month: Int,
+        dayOfMonth: Int,
+        hour: Int,
+        minute: Int
+    ): Pair<String, String> {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month)
+            set(Calendar.DAY_OF_MONTH, dayOfMonth)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+        }
+        return dateFormat.format(cal.time) to amPmTimeFormat.format(cal.time)
     }
 
     private fun renderCutoffState() {
@@ -362,17 +591,24 @@ class MainActivity : AppCompatActivity() {
                     View.GONE
                 }
 
-            val cal = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, config.hour)
-                set(Calendar.MINUTE, config.minute)
-                set(Calendar.SECOND, 0)
-            }
-            binding.tvCutoffTime.text = DateFormat.getTimeFormat(this).format(cal.time)
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            binding.layoutBatteryWarning.visibility =
+                if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                    View.VISIBLE
+                } else {
+                    View.GONE
+                }
 
-            val modeButtonId = if (config.blockMode == CutoffBlockMode.ALL_INTERNET) {
-                R.id.btnModeAllInternet
-            } else {
+            val (dateText, timeText) = formatDateAndTime(
+                config.year, config.month, config.dayOfMonth, config.hour, config.minute
+            )
+            binding.tvCutoffDate.text = dateText
+            binding.tvCutoffTime.text = timeText
+
+            val modeButtonId = if (config.blockMode == CutoffBlockMode.MOBILE_ONLY) {
                 R.id.btnModeMobileOnly
+            } else {
+                R.id.btnModeAllInternet
             }
             if (binding.toggleCutoffMode.checkedButtonId != modeButtonId) {
                 binding.toggleCutoffMode.check(modeButtonId)
@@ -391,12 +627,12 @@ class MainActivity : AppCompatActivity() {
                         ContextCompat.getColor(this, R.color.danger_text)
                     )
                     val modeLabel = if (config.blockMode == CutoffBlockMode.ALL_INTERNET) {
-                        "All internet"
+                        "Total 0 KB shutdown"
                     } else {
-                        "Mobile data"
+                        "Mobile data cut-off"
                     }
                     binding.tvCutoffNextRun.text =
-                        "$modeLabel blocked until you tap Resume Data"
+                        "$modeLabel active until you tap Resume Data"
                     binding.btnCutoffNowOrResume.text = getString(R.string.cutoff_resume_btn)
                     binding.btnCutoffNowOrResume.backgroundTintList =
                         ColorStateList.valueOf(ContextCompat.getColor(this, R.color.danger_accent))
@@ -413,10 +649,9 @@ class MainActivity : AppCompatActivity() {
                         ContextCompat.getColor(this, R.color.success_text)
                     )
                     val nextStr = if (config.nextTriggerMs > 0L) {
-                        val dayFmt = SimpleDateFormat("dd MMM", Locale.getDefault())
-                        val timeStr = DateFormat.getTimeFormat(this).format(Date(config.nextTriggerMs))
-                        val repeatTag = if (config.repeatDaily) " (Daily)" else ""
-                        "Armed for ${dayFmt.format(Date(config.nextTriggerMs))}, $timeStr$repeatTag"
+                        val dt = Date(config.nextTriggerMs)
+                        val repeatTag = if (config.repeatDaily) " (Repeats daily)" else ""
+                        "Armed for ${dateFormat.format(dt)}, ${amPmTimeFormat.format(dt)}$repeatTag"
                     } else {
                         "Armed"
                     }
@@ -453,6 +688,62 @@ class MainActivity : AppCompatActivity() {
             }
         } finally {
             isUpdatingCutoffUi = false
+        }
+    }
+
+    private fun renderScreenOnState() {
+        val config = screenOnPrefs.load()
+        val now = System.currentTimeMillis()
+        val isActive = config.active && config.untilMs > now
+
+        if (config.active && config.untilMs <= now) {
+            KeepScreenOnService.stopNow(this)
+        }
+
+        if (isActive) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+
+        val (dateText, timeText) = formatDateAndTime(
+            config.year, config.month, config.dayOfMonth, config.hour, config.minute
+        )
+        binding.tvScreenOnDate.text = dateText
+        binding.tvScreenOnTime.text = timeText
+
+        if (isActive) {
+            binding.tvScreenOnStatusBadge.text = getString(R.string.screen_status_on)
+            binding.tvScreenOnStatusBadge.setBackgroundColor(
+                ContextCompat.getColor(this, R.color.success_bg)
+            )
+            binding.tvScreenOnStatusBadge.setTextColor(
+                ContextCompat.getColor(this, R.color.success_text)
+            )
+            val untilDate = Date(config.untilMs)
+            binding.tvScreenOnStatusDetail.text =
+                "Screen kept awake until ${dateFormat.format(untilDate)}, ${amPmTimeFormat.format(untilDate)}"
+            binding.btnToggleScreenOn.text = getString(R.string.screen_stop_btn)
+            binding.btnToggleScreenOn.backgroundTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(this, R.color.danger_accent))
+            binding.btnToggleScreenOn.setTextColor(
+                ContextCompat.getColor(this, android.R.color.white)
+            )
+        } else {
+            binding.tvScreenOnStatusBadge.text = getString(R.string.screen_status_off)
+            binding.tvScreenOnStatusBadge.setBackgroundColor(
+                ContextCompat.getColor(this, R.color.bg_card_subtle)
+            )
+            binding.tvScreenOnStatusBadge.setTextColor(
+                ContextCompat.getColor(this, R.color.text_secondary)
+            )
+            binding.tvScreenOnStatusDetail.text = "Not active"
+            binding.btnToggleScreenOn.text = getString(R.string.screen_start_btn)
+            binding.btnToggleScreenOn.backgroundTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent_primary))
+            binding.btnToggleScreenOn.setTextColor(
+                ContextCompat.getColor(this, android.R.color.white)
+            )
         }
     }
 
@@ -611,8 +902,11 @@ class MainActivity : AppCompatActivity() {
 
                 binding.tvTotalCardTitle.text = "Total Data • $label"
                 binding.tvTotalUsage.text = ByteFormatter.format(simBytes)
-                binding.tvTotalRxTx.text =
+                binding.tvTotalRxTx.text = if (snapshot.isOsPerSimAvailable) {
                     "Download: ${ByteFormatter.format(simRx)}  •  Upload: ${ByteFormatter.format(simTx)}"
+                } else {
+                    "↓ ${ByteFormatter.format(simRx)}  ↑ ${ByteFormatter.format(simTx)}  •  All Mobile (range): ${ByteFormatter.format(mobile)}"
+                }
 
                 val simPct = if (trackedSimTotal > 0L) {
                     ((simBytes * 100.0) / trackedSimTotal).toInt().coerceIn(0, 100)
@@ -625,9 +919,13 @@ class MainActivity : AppCompatActivity() {
                 binding.progressMobileVsWifi.trackColor =
                     ContextCompat.getColor(this, R.color.bg_card_subtle)
                 binding.progressMobileVsWifi.progress = simPct
-                binding.tvMobileShareLabel.text = "SIM $slotNum: $simPct% of tracked mobile"
+                binding.tvMobileShareLabel.text = "SIM $slotNum: $simPct% of mobile"
                 binding.tvMobileShareLabel.setTextColor(simColor)
-                binding.tvWifiShareLabel.text = "Other SIM: $otherPct%"
+                binding.tvWifiShareLabel.text = if (snapshot.isOsPerSimAvailable) {
+                    "Other SIM: $otherPct%"
+                } else {
+                    "Live tracked since install"
+                }
                 binding.tvWifiShareLabel.setTextColor(
                     ContextCompat.getColor(this, R.color.text_secondary)
                 )
@@ -719,5 +1017,7 @@ class MainActivity : AppCompatActivity() {
         private const val STATE_SIM_FILTER = "state_sim_filter"
         private const val STATE_CUSTOM_START = "state_custom_start"
         private const val STATE_CUSTOM_END = "state_custom_end"
+        private const val ACTION_DEFAULT_DATA_SUB_CHANGED =
+            "android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED"
     }
 }
