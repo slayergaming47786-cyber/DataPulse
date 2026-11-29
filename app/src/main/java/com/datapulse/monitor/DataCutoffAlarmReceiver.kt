@@ -20,7 +20,8 @@ class DataCutoffAlarmReceiver : BroadcastReceiver() {
                 config.hour,
                 config.minute,
                 config.blockMode,
-                repeatDaily = true
+                repeatDaily = true,
+                minDelayMs = 60_000L
             )
         } else {
             prefs.setScheduleEnabled(false, 0L)

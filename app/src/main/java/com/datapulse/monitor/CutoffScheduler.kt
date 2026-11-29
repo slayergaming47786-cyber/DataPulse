@@ -17,7 +17,12 @@ object CutoffScheduler {
         return am.canScheduleExactAlarms()
     }
 
-    fun computeNextTriggerMs(hour: Int, minute: Int, nowMs: Long = System.currentTimeMillis()): Long {
+    fun computeNextTriggerMs(
+        hour: Int,
+        minute: Int,
+        nowMs: Long = System.currentTimeMillis(),
+        minDelayMs: Long = 0L
+    ): Long {
         val cal = Calendar.getInstance().apply {
             timeInMillis = nowMs
             set(Calendar.HOUR_OF_DAY, hour)
@@ -25,7 +30,7 @@ object CutoffScheduler {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        if (cal.timeInMillis <= nowMs) {
+        if (cal.timeInMillis <= nowMs + minDelayMs) {
             cal.add(Calendar.DAY_OF_YEAR, 1)
         }
         return cal.timeInMillis
@@ -36,10 +41,11 @@ object CutoffScheduler {
         hour: Int,
         minute: Int,
         blockMode: CutoffBlockMode,
-        repeatDaily: Boolean
+        repeatDaily: Boolean,
+        minDelayMs: Long = 0L
     ): Long {
         val appContext = context.applicationContext
-        val triggerMs = computeNextTriggerMs(hour, minute)
+        val triggerMs = computeNextTriggerMs(hour, minute, minDelayMs = minDelayMs)
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val alarmIntent = createAlarmPendingIntent(appContext)
 

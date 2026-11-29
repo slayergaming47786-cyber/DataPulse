@@ -49,6 +49,7 @@ class MainActivity : AppCompatActivity() {
     private var lastSnapshot: DataUsageSnapshot? = null
     private var pendingVpnAction: PendingVpnAction? = null
     private var isUpdatingCutoffUi = false
+    private var isRestoringToggle = false
 
     private val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
 
@@ -101,10 +102,30 @@ class MainActivity : AppCompatActivity() {
         customStartMs = startToday
         customEndMs = endNow
 
+        if (savedInstanceState != null) {
+            currentMode = runCatching {
+                RangeMode.valueOf(savedInstanceState.getString(STATE_RANGE_MODE) ?: "")
+            }.getOrDefault(RangeMode.TODAY)
+            currentSimFilter = runCatching {
+                SimFilter.valueOf(savedInstanceState.getString(STATE_SIM_FILTER) ?: "")
+            }.getOrDefault(SimFilter.ALL)
+            customStartMs = savedInstanceState.getLong(STATE_CUSTOM_START, startToday)
+            customEndMs = savedInstanceState.getLong(STATE_CUSTOM_END, endNow)
+        }
+
         setupListeners()
+        syncFilterTogglesFromState()
         updatePermissionBanners()
         renderCutoffState()
         refreshStats()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_RANGE_MODE, currentMode.name)
+        outState.putString(STATE_SIM_FILTER, currentSimFilter.name)
+        outState.putLong(STATE_CUSTOM_START, customStartMs)
+        outState.putLong(STATE_CUSTOM_END, customEndMs)
     }
 
     override fun onStart() {
@@ -124,6 +145,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (cutoffPrefs.load().cutoffActive && VpnService.prepare(this) != null) {
+            cutoffPrefs.setCutoffActive(false)
+        }
         updatePermissionBanners()
         renderCutoffState()
         refreshStats()
@@ -143,7 +167,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.toggleRangeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
+            if (!isChecked || isRestoringToggle) return@addOnButtonCheckedListener
             when (checkedId) {
                 R.id.btnTabToday -> {
                     currentMode = RangeMode.TODAY
@@ -166,7 +190,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.toggleSimFilterGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
+            if (!isChecked || isRestoringToggle) return@addOnButtonCheckedListener
             currentSimFilter = when (checkedId) {
                 R.id.btnSimFilter1 -> SimFilter.SIM_1
                 R.id.btnSimFilter2 -> SimFilter.SIM_2
@@ -293,6 +317,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openCutoffTimePicker() {
+        if (supportFragmentManager.findFragmentByTag("cutoff_time_picker") != null) return
         val config = cutoffPrefs.load()
         val timeFormat = if (DateFormat.is24HourFormat(this)) {
             TimeFormat.CLOCK_24H
@@ -432,6 +457,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openCustomDatePicker() {
+        if (supportFragmentManager.findFragmentByTag("custom_date_range_picker") != null) return
         val picker = MaterialDatePicker.Builder.dateRangePicker()
             .setTitleText(getString(R.string.pick_date_range))
             .build()
@@ -455,11 +481,34 @@ class MainActivity : AppCompatActivity() {
         picker.show(supportFragmentManager, "custom_date_range_picker")
     }
 
+    private fun syncFilterTogglesFromState() {
+        isRestoringToggle = true
+        try {
+            when (currentMode) {
+                RangeMode.TODAY -> binding.toggleRangeGroup.check(R.id.btnTabToday)
+                RangeMode.MONTHLY -> binding.toggleRangeGroup.check(R.id.btnTabMonthly)
+                RangeMode.CUSTOM -> binding.toggleRangeGroup.check(R.id.btnTabCustom)
+            }
+            when (currentSimFilter) {
+                SimFilter.ALL -> binding.toggleSimFilterGroup.check(R.id.btnSimFilterAll)
+                SimFilter.SIM_1 -> binding.toggleSimFilterGroup.check(R.id.btnSimFilter1)
+                SimFilter.SIM_2 -> binding.toggleSimFilterGroup.check(R.id.btnSimFilter2)
+            }
+        } finally {
+            isRestoringToggle = false
+        }
+    }
+
     private fun restorePreviousToggle() {
-        when (currentMode) {
-            RangeMode.TODAY -> binding.toggleRangeGroup.check(R.id.btnTabToday)
-            RangeMode.MONTHLY -> binding.toggleRangeGroup.check(R.id.btnTabMonthly)
-            RangeMode.CUSTOM -> binding.toggleRangeGroup.check(R.id.btnTabCustom)
+        isRestoringToggle = true
+        try {
+            when (currentMode) {
+                RangeMode.TODAY -> binding.toggleRangeGroup.check(R.id.btnTabToday)
+                RangeMode.MONTHLY -> binding.toggleRangeGroup.check(R.id.btnTabMonthly)
+                RangeMode.CUSTOM -> binding.toggleRangeGroup.check(R.id.btnTabCustom)
+            }
+        } finally {
+            isRestoringToggle = false
         }
     }
 
@@ -663,5 +712,12 @@ class MainActivity : AppCompatActivity() {
             set(Calendar.SECOND, 59)
             set(Calendar.MILLISECOND, 999)
         }.timeInMillis
+    }
+
+    companion object {
+        private const val STATE_RANGE_MODE = "state_range_mode"
+        private const val STATE_SIM_FILTER = "state_sim_filter"
+        private const val STATE_CUSTOM_START = "state_custom_start"
+        private const val STATE_CUSTOM_END = "state_custom_end"
     }
 }

@@ -771,9 +771,10 @@
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnScheduleCutoff"
                         android:layout_width="0dp"
-                        android:layout_height="46dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
+                        android:minHeight="48dp"
                         android:text="@string/cutoff_arm_btn"
                         android:textSize="13sp"
                         app:cornerRadius="16dp" />
@@ -782,9 +783,10 @@
                         android:id="@+id/btnCutoffNowOrResume"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="0dp"
-                        android:layout_height="46dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
+                        android:minHeight="48dp"
                         android:text="@string/cutoff_now_btn"
                         android:textSize="13sp"
                         app:cornerRadius="16dp" />

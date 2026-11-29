@@ -21,9 +21,12 @@ import java.util.Collections
 class DataCutoffVpnService : VpnService() {
 
     private val lock = Any()
+    @Volatile
     private var tunInterface: ParcelFileDescriptor? = null
     private var drainThread: Thread? = null
+    @Volatile
     private var isRunning = false
+    @Volatile
     private var blockMode: CutoffBlockMode = CutoffBlockMode.MOBILE_ONLY
 
     private val activeWifiNetworks: MutableSet<Network> =
@@ -152,7 +155,12 @@ class DataCutoffVpnService : VpnService() {
                 .addAddress("fd00:dead:beef::1", 128)
                 .addRoute("::", 0)
 
-            val pfd = builder.establish() ?: return
+            val pfd = builder.establish()
+            if (pfd == null) {
+                // VPN consent was revoked or superseded; never show "Data Blocked" falsely.
+                resumeAndStop()
+                return
+            }
             tunInterface = pfd
 
             // Drain outbound packets so the TUN queue never backs up while blocking traffic.
@@ -230,7 +238,7 @@ class DataCutoffVpnService : VpnService() {
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_refresh)
+            .setSmallIcon(R.drawable.ic_shield_cutoff)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

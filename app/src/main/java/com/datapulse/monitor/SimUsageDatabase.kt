@@ -14,8 +14,8 @@ data class SimUsageSummary(
     val totalBytes: Long get() = rxBytes + txBytes
 }
 
-class SimUsageDatabase(context: Context) :
-    SQLiteOpenHelper(context, "datapulse_sim_usage.db", null, 1) {
+class SimUsageDatabase private constructor(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, "datapulse_sim_usage.db", null, 1) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -85,5 +85,16 @@ class SimUsageDatabase(context: Context) :
             }
         }
         return result
+    }
+
+    companion object {
+        @Volatile
+        private var instance: SimUsageDatabase? = null
+
+        fun getInstance(context: Context): SimUsageDatabase {
+            return instance ?: synchronized(this) {
+                instance ?: SimUsageDatabase(context).also { instance = it }
+            }
+        }
     }
 }

@@ -9,7 +9,7 @@ A lightweight, 100% offline Android app built with Kotlin and Material 3 to moni
 - **Combined Total Overview & SIM Filter**: View total combined data (`Mobile + Wi-Fi`) or filter the Total Data card directly to **SIM 1** or **SIM 2** (e.g. Jio / Airtel) with download (`↓`) and upload (`↑`) breakdown.
 - **Scheduled Auto Data Cut-Off (No Root Required)**: Pick any preferred time (e.g. `3:45`) to automatically cut off **Mobile Data Only** (keeping Wi-Fi working) or **All Internet (Mobile + Wi-Fi)** using an on-device local `VpnService` sinkhole firewall until you manually tap **Resume Data** in the app or notification. Includes optional **Repeat daily** and immediate **Cut Off Now**.
 - **Mobile & Wi-Fi Cards**: Separate cards showing exact RX/TX usage for Mobile Data and Wi-Fi via Android's `NetworkStatsManager`.
-- **SIM-Wise Tracking (SIM 1 / SIM 2)**: Detects active SIM slots, carrier names, and the active default data SIM, logging mobile usage deltas locally in SQLite (`SimUsageDatabase`).
+- **SIM-Wise Tracking (SIM 1 / SIM 2)**: Detects active SIM slots, carrier names, and the active data SIM (`getActiveDataSubscriptionId` on Android 11+), logging exact monotonic `TrafficStats` mobile deltas locally in SQLite (`SimUsageDatabase`) without bucket double-counting.
 - **Background Sync**: Uses `WorkManager` (`SimUsageWorker`, every 15 minutes) plus foreground refresh to keep SIM-wise usage updated.
 - **Flexible Date Filters**: Switch between **Today**, **Monthly**, and **Custom** date ranges (via `MaterialDatePicker`).
 - **Adaptive Light & Dark Theme**: Material 3 DayNight UI (`minSdk 26` / Android 8.0+, `targetSdk 35`).
@@ -51,8 +51,8 @@ A lightweight, 100% offline Android app built with Kotlin and Material 3 to moni
 ```text
 app/src/main/java/com/datapulse/monitor/
 ├── MainActivity.kt             # Material 3 dashboard, SIM & date filters, Cut-Off controls
-├── DataUsageRepository.kt      # NetworkStatsManager queries, SIM slot lookup, delta tracking
-├── SimUsageDatabase.kt         # SQLiteOpenHelper storing per-SIM RX/TX deltas
+├── DataUsageRepository.kt      # NetworkStatsManager queries, TrafficStats SIM delta tracking
+├── SimUsageDatabase.kt         # Singleton SQLiteOpenHelper storing per-SIM RX/TX deltas
 ├── SimUsageWorker.kt           # Periodic 15-minute WorkManager job
 ├── ByteFormatter.kt            # Human-readable B / KB / MB / GB formatting
 ├── CutoffPreferences.kt        # Persistent schedule, block mode, and active cut-off state
@@ -61,3 +61,11 @@ app/src/main/java/com/datapulse/monitor/
 ├── DataCutoffVpnService.kt     # Local VpnService firewall with Wi-Fi bypass & Resume action
 └── BootReceiver.kt             # Restores armed schedules / active cut-off after device reboot
 ```
+
+---
+
+## Changelog
+
+- **v2.1.0**: Replaced `NetworkStatsManager` delta windowing with monotonic `TrafficStats` mobile counters to eliminate 2-hour bucket double-counting, added `getActiveDataSubscriptionId()` support on Android 11+, added `@Volatile` thread-safety and null-establish fallback in `DataCutoffVpnService`, dedicated white notification icon (`ic_shield_cutoff`), daily-repeat alarm jitter guard, rotation state persistence, and responsive button sizing.
+- **v2.0.0**: Added Scheduled Auto Data Cut-Off (`VpnService` firewall) and SIM 1 / SIM 2 filter on the Total Data card.
+- **v1.0.0**: Initial release with Total, Mobile, Wi-Fi, and SIM-wise data tracking.
